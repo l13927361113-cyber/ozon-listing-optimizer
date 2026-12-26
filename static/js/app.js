@@ -33,7 +33,7 @@ if($("addConfig")) $("addConfig").onclick=()=>{configs.push("");renderConfigs()}
 
 if(false && $("analyzeBtn")) $("analyzeBtn").onclick=async()=>{
  try{
-  const data={product_type:productType,brand:$("brand").value,model:$("model").value,product_name:$("product_name").value,info:$("info").value,brand_mode:brandMode,configurations:configs,use_web:$("useWeb").checked};
+  const data={product_type:productType,brand:$("brand").value,model:$("model").value,product_name:$("product_name").value,info:$("info").value,brand_mode:brandMode,configurations:configs.slice(),use_web:$("useWeb").checked};
   $("analyzeBtn").disabled=true;$("analyzeBtn").textContent="AI分析中…";
   const result=await post("/api/analyze",data);window.analysis=result;show("analysis",result);$("generateBtn").disabled=false;
  }catch(e){alert(e.message)}finally{$("analyzeBtn").disabled=false;$("analyzeBtn").textContent="① AI分析商品"}
@@ -51,24 +51,121 @@ if(false && $("optimizeBtn")) $("optimizeBtn").onclick=async()=>{try{const j=awa
 function collectPlusData(){
  if($("partNumber")) return {mode:"part_lookup",data:{part_number:$("partNumber").value,notes:$("partNotes").value}};
  if($("oldTitle")) return {mode:"optimize",data:{meta:$("meta").value,brand_mode:brandMode,title:$("oldTitle").value,description:$("oldDesc").value,hashtags:$("oldTags").value,notes:$("notes").value}};
- return {mode:"generate",data:{product_type:productType,brand:$("brand").value,model:$("model").value,product_name:$("product_name").value,info:$("info").value,brand_mode:brandMode,configurations:configs,use_web:$("useWeb").checked}};
+ return {mode:"generate",data:{product_type:productType,brand:$("brand").value,model:$("model").value,product_name:$("product_name").value,info:$("info").value,brand_mode:brandMode,configurations:configs.slice(),use_web:$("useWeb").checked}};
 }
-async function preparePlusPrompt(){const v=collectPlusData();if(v.mode==='generate'&&v.data.product_type==='part'){let packet=$('packetText')?.value.trim();if(!packet){const saved=await fetch('/api/data-packet?model='+encodeURIComponent(v.data.model)).then(r=>r.json());if(saved.found){packet=saved.output;if($('packetText'))$('packetText').value=packet;}}if(packet)v.data.verified_data_packet=packet;}const r=await post('/api/chatgpt-prompt',{mode:v.mode,...v.data});$('promptPreview').value=r.prompt;return r.prompt;}
+// V1.6.1: never restore the old per-page cache. Drafts belong to one exact product.
+const DRAFT_PREFIX='ozon_listing_import_draft_v161_';
+let activeDraftKey=null, contextEpoch=0, promptSequence=0;
+const normalizedIdentity=value=>String(value||'').trim().toUpperCase();
+function draftKeyFor(v){
+ const d=v.data;let identity;
+ if(v.mode==='generate'){
+  if(!String(d.model||d.product_name||d.info||'').trim())return null;
+  identity=[d.product_type,d.brand,d.model||d.product_name||d.info,d.brand_mode];
+ }else if(v.mode==='optimize'){
+  if(!String(d.title||'').trim())return null;
+  identity=[d.meta,d.title,d.brand_mode];
+ }else{
+  if(!String(d.part_number||'').trim())return null;
+  identity=[d.part_number];
+ }
+ return DRAFT_PREFIX+location.pathname+'_'+JSON.stringify(identity.map(normalizedIdentity));
+}
+function draftRead(key){try{return key?localStorage.getItem(key)||'':''}catch(_e){return ''}}
+function draftWrite(key,value){if(!key)return;try{if(value.trim())localStorage.setItem(key,value);else localStorage.removeItem(key)}catch(_e){}}
+function clearDraftIfSame(key,value){
+ if(key&&draftRead(key)===value)draftWrite(key,'');
+}
+function syncProductContext(){
+ if(!$('importText'))return null;
+ const next=draftKeyFor(collectPlusData());
+ if(next!==activeDraftKey){
+  contextEpoch++;activeDraftKey=next;
+  // Never keep a previous prompt, packet or result when the product changes.
+  ['promptPreview','packetText','importText'].forEach(id=>{if($(id))$(id).value=''});
+  ['importStatus','packetStatus'].forEach(id=>{if($(id))$(id).textContent=''});
+  ['output','analysis'].forEach(id=>{if($(id)){$(id).classList.add('hidden');$(id).replaceChildren()}});
+  if(next&&draftRead(next)){
+   $('importText').value=draftRead(next);
+   $('importStatus').textContent='已恢复此商品未保存的JSON草稿，请确认内容后保存。';
+  }
+ }
+ return next;
+}
+function packetUrl(v){
+ return '/api/data-packet?model='+encodeURIComponent(v.data.model||'')+'&brand='+encodeURIComponent(v.data.brand||'');
+}
+async function preparePlusPrompt(){
+ const key=syncProductContext(), epoch=contextEpoch, sequence=++promptSequence;
+ const v=collectPlusData();
+ if(!key)throw Error('请先填写当前商品资料');
+ const isCurrent=()=>epoch===contextEpoch&&sequence===promptSequence&&key===draftKeyFor(collectPlusData());
+ if(v.mode==='generate'&&v.data.product_type==='part'){
+  let packet=$('packetText')?.value.trim();
+  if(!packet&&v.data.model){
+   try{
+    const response=await fetch(packetUrl(v));const saved=await response.json();
+    if(!isCurrent())throw Error('商品资料已切换，请重新生成当前商品指令');
+    if(!response.ok)throw Error(saved.error||'读取Data Packet失败');
+    packet=$('packetText')?.value.trim();
+    if(!packet&&saved.found){
+     packet=saved.output;
+     if($('packetText'))$('packetText').value=packet;
+     if($('packetStatus'))$('packetStatus').textContent='已读取当前零件的 Data Packet #'+saved.id;
+    }
+   }catch(e){
+    if(!isCurrent())throw e;
+    packet=$('packetText')?.value.trim();
+    if($('packetStatus'))$('packetStatus').textContent='暂时无法读取已保存Data Packet，本次按当前商品资料生成指令。';
+   }
+  }
+  if(packet)v.data.verified_data_packet=packet;
+ }
+ const r=await post('/api/chatgpt-prompt',{mode:v.mode,...v.data});
+ if(!isCurrent())throw Error('商品资料已切换，请重新生成当前商品指令');
+ $('promptPreview').value=r.prompt;return r.prompt;
+}
 async function copyPlus(){try{const txt=await preparePlusPrompt();await navigator.clipboard.writeText(txt);alert('指令已复制，请粘贴到 ChatGPT');}catch(e){alert('复制失败：'+e.message+'。可手动复制预览框中的文字。');}}
 if($('copyPromptBtn')) $('copyPromptBtn').onclick=copyPlus;
 if($('openChatBtn')) $('openChatBtn').onclick=()=>window.open('https://chatgpt.com/','_blank','noopener,noreferrer');
 if($('importText')){
- const draftKey='ozon_listing_import_draft_v160_'+location.pathname;
- try{if(!$('importText').value) $('importText').value=localStorage.getItem(draftKey)||'';}catch(_e){}
- $('importText').addEventListener('input',()=>{try{localStorage.setItem(draftKey,$('importText').value)}catch(_e){}});
+ ['brand','model','product_name','info','meta','oldTitle','partNumber'].forEach(id=>{
+  if($(id)){ $(id).addEventListener('input',syncProductContext);$(id).addEventListener('change',syncProductContext);}
+ });
+ document.querySelectorAll('[data-type],#withBrand,#noBrand').forEach(button=>button.addEventListener('click',syncProductContext));
+ // On a fresh page the product fields are blank, so no prior JSON can appear.
+ if(!draftKeyFor(collectPlusData()))$('importText').value='';
+ syncProductContext();
+ $('importText').addEventListener('input',()=>{
+  const key=syncProductContext();
+  draftWrite(key,$('importText').value);
+ });
 }
-if($('importBtn')) $('importBtn').onclick=async()=>{try{const v=collectPlusData();const result=await post('/api/import-listing',{mode:v.mode,input_data:v.data,output:$('importText').value});$('importStatus').textContent=result.message+'，文案编号：'+result.listing_id+'。'+(result.draft?'请核验后再发布。':'前往文案库查看。');}catch(e){alert(e.message)}};
+if($('importBtn')) $('importBtn').onclick=async()=>{
+ const button=$('importBtn');if(button.disabled)return;
+ const key=syncProductContext(),v=collectPlusData(),output=$('importText').value;
+ if(!key)return alert('请先填写当前商品资料');
+ if(!output.trim())return alert('请先粘贴 ChatGPT 结果');
+ draftWrite(key,output);button.disabled=true;
+ const label=button.textContent;button.textContent='正在保存…';
+ try{
+  const result=await post('/api/import-listing',{mode:v.mode,input_data:v.data,output});
+  clearDraftIfSame(key,output);
+  const message=result.message+'，文案编号：'+result.listing_id+'。'+(result.draft?'请核验后再发布。':'前往文案库查看。');
+  if(key===activeDraftKey){
+   // Only clear the submitted JSON, not text the seller edited while saving.
+   if($('importText').value===output)$('importText').value='';
+   $('importStatus').textContent=message;
+  }else alert('之前提交的商品：'+message);
+ }catch(e){alert(e.message)}
+ finally{button.disabled=false;button.textContent=label}
+};
 if($('analyzeBtn')) {$('analyzeBtn').textContent='① 生成 ChatGPT 分析指令';$('analyzeBtn').onclick=async()=>{try{const v=collectPlusData();const r=await post('/api/chatgpt-prompt',{mode:'analyze',...v.data});$('promptPreview').value=r.prompt;await navigator.clipboard.writeText(r.prompt);alert('分析指令已复制，请到 ChatGPT 核验商品资料。');}catch(e){alert(e.message)}};}
 if($('generateBtn')) {$('generateBtn').disabled=false;$('generateBtn').textContent='② 生成 Listing 指令';$('generateBtn').onclick=copyPlus;}
 if($('lookupBtn')) {$('lookupBtn').textContent='生成零件号核验指令';$('lookupBtn').onclick=copyPlus;}
 
-if($('savePacketBtn')) $('savePacketBtn').onclick=async()=>{try{const v=collectPlusData();const r=await post('/api/data-packet',{input_data:v.data,output:$('packetText').value});$('packetStatus').textContent='已保存 Data Packet #'+r.id;}catch(e){alert(e.message)}};
-if($('loadPacketBtn')) $('loadPacketBtn').onclick=async()=>{try{const v=collectPlusData();const r=await fetch('/api/data-packet?model='+encodeURIComponent(v.data.model)).then(x=>x.json());if(!r.found)throw Error('未找到该零件号的 Data Packet');$('packetText').value=r.output;$('packetStatus').textContent='已读取 Data Packet #'+r.id;}catch(e){alert(e.message)}};
+if($('savePacketBtn')) $('savePacketBtn').onclick=async()=>{try{const key=syncProductContext(),epoch=contextEpoch,v=collectPlusData();const r=await post('/api/data-packet',{input_data:v.data,output:$('packetText').value});if(key===activeDraftKey&&epoch===contextEpoch)$('packetStatus').textContent='已保存 Data Packet #'+r.id;}catch(e){alert(e.message)}};
+if($('loadPacketBtn')) $('loadPacketBtn').onclick=async()=>{try{const key=syncProductContext(),epoch=contextEpoch,v=collectPlusData();if(!v.data.model)throw Error('请先填写零件号');const res=await fetch(packetUrl(v));const r=await res.json();if(key!==activeDraftKey||epoch!==contextEpoch)return;if(!res.ok||!r.found)throw Error(r.error||'未找到当前品牌与零件号的 Data Packet');$('packetText').value=r.output;$('packetStatus').textContent='已读取 Data Packet #'+r.id;}catch(e){alert(e.message)}};
 if($('copyPacketBtn')) $('copyPacketBtn').onclick=async()=>{const t=$('packetText').value;if(!t)return alert('Data Packet 为空');await navigator.clipboard.writeText(t);alert('已复制 Data Packet')};
 function librarySection(title,content,kind='text'){
  const section=document.createElement('section');section.className='listing-section';
@@ -85,7 +182,7 @@ async function openLibraryListing(listingId){try{
  const r=await fetch('/api/listings/'+listingId);if(!r.ok)throw Error('获取失败');const j=await r.json();const out=parseListingOutput(j.output_data);const holder=$('librarySections');holder.replaceChildren();
  $('detailTitle').textContent=j.input_data.product_name||j.title;
  const revision=out._revision_meta;
- $('detailMeta').textContent='型号 / 零件号：'+(j.model||'—')+' · 记录 #'+j.id+(revision?' · ✓ 已修订 '+revision.revision_count+'次 · '+revision.version:' · 原始文案');
+ $('detailMeta').textContent='型号 / 零件号：'+(j.model||'—')+' · 记录 #'+j.id+(revision?' · ✓ 已修订 '+revision.revision_count+'次 · '+revision.version:' · 原始文案')+(out._review_status==='draft_pending_verification'?' · 待核验草稿':'');
  const badge=document.querySelector('.revisionBadge[data-id="'+j.id+'"]');if(badge && revision)badge.hidden=false;
  currentLibraryText=JSON.stringify(out,null,2);$('libraryOutput').textContent=currentLibraryText;
  if(out.unparsed){holder.appendChild(librarySection('原始文案（无法解析为 JSON）',out.unparsed));}

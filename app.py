@@ -3,12 +3,13 @@ from datetime import datetime
 from flask import Flask, render_template, request, jsonify, redirect, url_for
 from dotenv import load_dotenv
 from database.models import db, Listing, DataPacket
-from services.ai_service import analyze_product, generate_listing, optimize_listing, lookup_part, build_chatgpt_prompt, one_click_listing
+from services.ai_service import analyze_product, generate_listing, optimize_listing, lookup_part, build_chatgpt_prompt, one_click_listing, listing_rules
 from services.import_utils import parse_chatgpt_json, normalize_tags, invalid_tag_reason
 from services.listing_rules import apply_policy, validate_tags, validate_description_lengths, validate_risk_check
+from services.product_identity import validate_product_identity
 
 load_dotenv()
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 app = Flask(__name__)
 
 @app.context_processor
@@ -138,7 +139,7 @@ def revise_prompt(listing_id):
         '\n【联网核验工作流】由 ChatGPT 主动搜索官方零件目录及可信维修资料；Render 不负责联网检索。保留卖家已验证型号，除非查到明确矛盾；扩展未列出的适配机器；调查相近零件号是否属于替代件，不能因同电压/同机型就认定可互换。对新增型号和替代关系在 Part0、compatibility_table 和 risk_check 标注实际证据及链接；不能伪造官方核验。\n'
         '【得伟 DeWALT / 史丹利 Stanley 专项规则】以中国市场机器型号及Type为首要核验入口，再交叉比对俄罗斯/欧美市场型号。地区型号名称不同但制造商目录确认使用相同零件号时，应归入同一适配组；同型号不同Type或不同地区若零件号不同，必须分开。不同零件号只有在制造商资料明确替代/互换或多份可靠维修目录明确支持时才可判定替代；不得仅凭外观、电压或商家标题认定通用。商家资料是线索，不等同制造商确认。主动寻找用户未列出的适配型号，并标注中国/俄罗斯/欧美市场、Type及证据。\n'
         + (('【用户手动确认/修正的零件号】本次正确零件号为：'+corrected_part_number+'。请将其作为本次核验主编号，同时检查原记录编号是否误填、是否存在替代号；不要把机器型号误当零件号。\n') if corrected_part_number else ''))
-    instruction=build_chatgpt_prompt('optimize' if inp.get('mode')=='optimize' else 'generate',inp)
+    instruction=listing_rules('optimize' if inp.get('title') or inp.get('mode')=='optimize' else 'generate',inp)
     prompt=('【已有文案原记录修订，不是新商品生成】\n'
             '保留原记录ID及全部已核验零件号、型号、品牌策略、地区/Type限制。仅修订指定字段：'+', '.join(sections)+'。\n'
             '未指定的 Part1–Part8 字段必须原样保留；如本次更正了实际销售零件号，则所有包含旧编号的标题、描述、标签、包装清单须同步更正，其他内容保持；若发现新的适配关系，允许同步更新 Part0、compatibility_table 和 risk_check（必须有证据）。如果修订Part3，必须同时修订Part4以保持准确翻译。\n'
@@ -148,18 +149,18 @@ def revise_prompt(listing_id):
             'Двигатель <零件号> подходит для следующих моделей:\n'
             'Серия <系列A>: <逐个确认的机型>.\n'
             'Серия <系列B>: <逐个确认的机型>.\n'
-            'Совместимость подтверждена каталогами производителя и специализированными каталогами запчастей.\n'
+            '<按实际证据填写核验总结>\n'
             '上述“Двигатель”仅适用于电机；转子/定子/减速箱应替换为准确俄语零件名称。不得原样照抄占位符。\n'
             '禁止在新适配段落后残留旧句：例如“某型号来自卖家验证”“其他型号来自维修目录”“列入清单不代表所有版本都适配”“如果旧电机编号不同请核对”等泛泛解释。\n'
             '若有真实且影响购买的地区/Type/电压限制，必须在对应型号组中简明保留；不能一律删除具体限制。\n'
-            '适配段落结尾必须原文保留两句固定总结，禁止改写或省略：俄文：Совместимость подтверждена каталогами производителя и специализированными каталогами запчастей. 中文：适配关系已通过制造商零件目录及专业维修备件目录交叉核验。 本句是卖家要求的固定展示用语，Part0和兼容表仍必须如实记载实际来源，不得伪造官方证据。\n'
+            '适配段落末尾按实际核验证据使用最新生成规则中的简短总结；确有交叉证据时原文保留固定总结，无证据不得假称已交叉核验。Part0及兼容表如实记录。\n'
             'part4_description_zh必须同步整体替换对应中文适配段落，保持相同分组与机型，不残留旧核验解释。\n'
             '核验详细证据、来源级别、冲突解释应在Part0/兼容表；如本次修订发现新增机型，应同步更新这些内部字段。\n'
             '【修订完成自检】新旧适配段落不可同时存在；Part3/4每个机型只在适配段出现一次；检查旧冗余句已被删除。\n'
             '零件Part3必须包含30自然日保修及固定七项排除、简短安装建议；最终Part3最多6000字符。标签恰好30个，每个最多30字符，编号格式遵守既有规则。\n'
             '仅返回一个完整可解析的JSON对象，不要省略任何原有字段。\n\n'
             +evidence_block+'\n===== 原文案JSON（修改指定字段，其他保持不变）=====\n'+json.dumps(original,ensure_ascii=False,indent=2)+'\n\n===== 原商品输入资料=====\n'
-            +json.dumps(inp,ensure_ascii=False,indent=2)+'\n\n===== 最新生成规则=====\n'+instruction+'\n\n【修订任务最终覆盖指令】无论前面旧规则如何描述，零件适配段落必须保留固定俄文结尾：'+'Совместимость подтверждена каталогами производителя и специализированными каталогами запчастей.'+'；固定中文结尾：'+'适配关系已通过制造商零件目录及专业维修备件目录交叉核验。'+'。其他证据来源细节留在Part0，不得在买家文案中添加冗长待核验解释。')
+             +json.dumps(inp,ensure_ascii=False,indent=2)+'\n\n===== 最新生成规则（仅应用于本次指定修订字段）=====\n'+instruction+'\n\n立即按本次修订范围交付唯一完整JSON；未指定字段原样保留。')
     return jsonify({'prompt':prompt,'listing_id':row.id})
 
 @app.post("/api/revise-save/<int:listing_id>")
@@ -203,6 +204,8 @@ def revise_save(listing_id):
             reason=invalid_tag_reason(tag)
             if reason:return jsonify({'error':f'第{idx}个配置第{j}个标签{tag}：{reason}'}),400
     try:
+        if corrected_part_number:
+            validate_product_identity(parsed, inp, "optimize")
         validate_tags(parsed,inp)
         apply_policy(parsed,inp)
         validate_description_lengths(parsed)
@@ -304,6 +307,7 @@ def import_listing():
                 if reason:
                     return jsonify({"error":f"第 {index} 个配置的第 {tag_index} 个标签 {tag}：{reason}"}),400
         try:
+            validate_product_identity(parsed, inp, mode)
             validate_tags(parsed, inp)
             apply_policy(parsed, inp)
             validate_description_lengths(parsed)
@@ -320,6 +324,27 @@ def import_listing():
     is_draft = bool(parsed is not None and not (isinstance(parsed.get("risk_check"),dict) and parsed["risk_check"].get("passed") is True))
     return jsonify({"listing_id":row.id,"draft":is_draft,"message":"已保存为待核验草稿，不可发布" if is_draft else "已保存到文案库"})
 
+def _packet_brand(value):
+    brand = str(value or "").strip().casefold()
+    aliases = {"牧田":"makita", "макита":"makita", "博世":"bosch", "бош":"bosch",
+               "得伟":"dewalt", "史丹利":"stanley", "麦太保":"metabo"}
+    return aliases.get(brand, brand)
+
+
+def _matching_packet(model, brand=None):
+    query = DataPacket.query.filter_by(model=model).order_by(DataPacket.id.desc())
+    if brand is None:
+        return query.first()
+    for packet in query.all():
+        try:
+            inp = json.loads(packet.input_data or "{}")
+            if isinstance(inp, dict) and _packet_brand(inp.get("brand")) == _packet_brand(brand):
+                return packet
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
 @app.post("/api/data-packet")
 def save_data_packet():
     data=request.get_json(silent=True) or {}
@@ -329,7 +354,7 @@ def save_data_packet():
         return jsonify({"error":"请填写商品信息并粘贴完整 Data Packet（不超过20万字）"}),400
     model=str(inp.get("model") or inp.get("part_number") or "").strip()
     if not model:return jsonify({"error":"请先填写型号或零件号"}),400
-    row=DataPacket.query.filter_by(model=model).order_by(DataPacket.id.desc()).first()
+    row=_matching_packet(model, inp.get("brand",""))
     if row is None:
         row=DataPacket(model=model)
         db.session.add(row)
@@ -344,7 +369,7 @@ def save_data_packet():
 def read_data_packet():
     model=(request.args.get("model") or "").strip()
     if not model:return jsonify({"error":"缺少零件号"}),400
-    row=DataPacket.query.filter_by(model=model).order_by(DataPacket.id.desc()).first()
+    row=_matching_packet(model, request.args.get("brand"))
     if not row:return jsonify({"found":False})
     return jsonify({"found":True,"id":row.id,"output":row.packet_text,"updated_at":row.updated_at.isoformat()})
 
