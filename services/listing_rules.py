@@ -98,6 +98,23 @@ def validate_tags(result, payload):
     return result
 
 
+def validate_brand_guard(result, payload):
+    """Block prohibited brand names (Makita / no_brand) on import and revision."""
+    brand_raw = str(payload.get('brand') or '').strip()
+    forbidden = ['makita', 'макита', '牧田'] if ('makita' in brand_raw.lower() or '牧田' in brand_raw or 'макита' in brand_raw.lower()) else []
+    if payload.get('brand_mode') == 'no_brand' and brand_raw:
+        forbidden.append(brand_raw.lower())
+    if not forbidden:
+        return result
+    fields = ('part1_title_ru', 'part2_title_zh', 'part3_description_ru', 'part4_description_zh', 'part7_packaging_ru', 'part8_packaging_zh')
+    for idx, entry in enumerate(result.get('listings', []), 1):
+        texts = [str(entry.get(k) or '') for k in fields] + [str(t) for t in entry.get('part5_hashtags') or []] + [str(t) for t in entry.get('part6_hashtags_zh') or []]
+        for word in forbidden:
+            if any(word in text.lower() for text in texts):
+                raise ValueError(f'第{idx}个配置触发品牌风控，Part1–Part8 严禁出现品牌词：{word}')
+    return result
+
+
 DESCRIPTION_TARGET_MAX = 5999
 DESCRIPTION_HARD_MAX = 6000
 

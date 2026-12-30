@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from database.models import db, Listing, DataPacket
 from services.ai_service import analyze_product, generate_listing, optimize_listing, lookup_part, build_chatgpt_prompt, one_click_listing, listing_rules
 from services.import_utils import parse_chatgpt_json, normalize_tags, invalid_tag_reason
-from services.listing_rules import apply_policy, validate_tags, validate_description_lengths, validate_risk_check
+from services.listing_rules import apply_policy, validate_tags, validate_description_lengths, validate_risk_check, validate_brand_guard
 from services.product_identity import validate_product_identity
 
 load_dotenv()
@@ -137,7 +137,6 @@ def revise_prompt(listing_id):
         '\n===== 参考链接（请在 ChatGPT 中联网核验）=====\n'+(reference_links or '无')+
         '\n===== 截图操作提示 =====\n如果用户提供了商品截图、零件标签或爆炸图，请结合用户在 ChatGPT 当前对话中上传的图片进行分析；网站不会自动传输本地图片给 ChatGPT。\n'
         '\n【联网核验工作流】由 ChatGPT 主动搜索官方零件目录及可信维修资料；Render 不负责联网检索。保留卖家已验证型号，除非查到明确矛盾；扩展未列出的适配机器；调查相近零件号是否属于替代件，不能因同电压/同机型就认定可互换。对新增型号和替代关系在 Part0、compatibility_table 和 risk_check 标注实际证据及链接；不能伪造官方核验。\n'
-        '【得伟 DeWALT / 史丹利 Stanley 专项规则】以中国市场机器型号及Type为首要核验入口，再交叉比对俄罗斯/欧美市场型号。地区型号名称不同但制造商目录确认使用相同零件号时，应归入同一适配组；同型号不同Type或不同地区若零件号不同，必须分开。不同零件号只有在制造商资料明确替代/互换或多份可靠维修目录明确支持时才可判定替代；不得仅凭外观、电压或商家标题认定通用。商家资料是线索，不等同制造商确认。主动寻找用户未列出的适配型号，并标注中国/俄罗斯/欧美市场、Type及证据。\n'
         + (('【用户手动确认/修正的零件号】本次正确零件号为：'+corrected_part_number+'。请将其作为本次核验主编号，同时检查原记录编号是否误填、是否存在替代号；不要把机器型号误当零件号。\n') if corrected_part_number else ''))
     instruction=listing_rules('optimize' if inp.get('title') or inp.get('mode')=='optimize' else 'generate',inp)
     prompt=('【已有文案原记录修订，不是新商品生成】\n'
@@ -146,11 +145,11 @@ def revise_prompt(listing_id):
             '【必须执行的修订动作：完全替换旧适配段落，不是仅添加新段落】\n'
             '在每个part3_description_ru中，找出旧的“Совместимость/适配型号”段落及其紧随的逐型号来源解释、卖家验证解释、笼统版本免责声明，整体删除并替换为以下结构：\n'
             'Совместимость\n'
-            'Двигатель <零件号> подходит для следующих моделей:\n'
+            '<准确俄语零件名称> <零件号> подходит для следующих моделей:\n'
             'Серия <系列A>: <逐个确认的机型>.\n'
             'Серия <系列B>: <逐个确认的机型>.\n'
             '<按实际证据填写核验总结>\n'
-            '上述“Двигатель”仅适用于电机；转子/定子/减速箱应替换为准确俄语零件名称。不得原样照抄占位符。\n'
+            '不得原样照抄占位符。\n'
             '禁止在新适配段落后残留旧句：例如“某型号来自卖家验证”“其他型号来自维修目录”“列入清单不代表所有版本都适配”“如果旧电机编号不同请核对”等泛泛解释。\n'
             '若有真实且影响购买的地区/Type/电压限制，必须在对应型号组中简明保留；不能一律删除具体限制。\n'
             '适配段落末尾按实际核验证据使用最新生成规则中的简短总结；确有交叉证据时原文保留固定总结，无证据不得假称已交叉核验。Part0及兼容表如实记录。\n'
@@ -206,6 +205,7 @@ def revise_save(listing_id):
     try:
         if corrected_part_number:
             validate_product_identity(parsed, inp, "optimize")
+        validate_brand_guard(parsed,inp)
         validate_tags(parsed,inp)
         apply_policy(parsed,inp)
         validate_description_lengths(parsed)
@@ -308,6 +308,7 @@ def import_listing():
                     return jsonify({"error":f"第 {index} 个配置的第 {tag_index} 个标签 {tag}：{reason}"}),400
         try:
             validate_product_identity(parsed, inp, mode)
+            validate_brand_guard(parsed, inp)
             validate_tags(parsed, inp)
             apply_policy(parsed, inp)
             validate_description_lengths(parsed)

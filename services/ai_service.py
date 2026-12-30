@@ -129,7 +129,7 @@ def _brand_research(data, for_listing=True):
     sections = []
     if "makita" in found or unknown:
         sections.append("""【仅 Makita/牧田零件专项】
-即使输入只有品牌、零件号及零件类型，也主动反查主要及遗漏机型（含北美XH等市场）；查官方零件图、授权维修资料中的同安装位置编号、替代方向及互换图例。区分官方双向互换、单向替代、不同版本、仅卖家关联；按实际证据列出关联号、对应机型/地区/版本、等级和URL，不能凭同位置、外观或商家标题认定通用。用户补充机型时重点核验，不能升级商家线索为官方确认。实际销售主编号不变；Part1/2保持原SEO风格，只写主编号及主要适配机型，发现的可互换编号在Part3/4简短分组说明条件，内部Part0说明证据；未验证关联不进买家文案。Part7/8仅实发物品。Part1–Part8禁止牧田品牌名。""")
+即使输入只有品牌、零件号及零件类型，也主动反查主要及遗漏机型（含北美XH等市场）；查官方零件图、授权维修资料中的同安装位置编号、替代方向及互换图例。若主编号在单一目录无结果，必须用卖家提供的全部通用/关联编号（例如 510195-6、510110-0）继续反向检索区域官方目录（makita.my、makita.com.sg、makita.ae、makita.com.vn 等）与俄语/国际专业零件目录（makita.one、powertoolspares、lsengineers 等），不得轻易返回空 compatibility_table。区分官方双向互换、单向替代、不同版本、仅卖家关联；按实际证据列出关联号、对应机型/地区/版本、等级和URL，不能凭同位置、外观或商家标题认定通用。用户补充机型时重点核验，不能升级商家线索为官方确认。实际销售主编号不变；当卖家明确确认（seller_verified）存在同一物品的通用/互换编号时，Part1/2优先同时写入主编号与最多2个已验证关联号（主编号放最前，如 513704-0 (510195-6, 510110-0)），Part5分别保留合法编号标签；仅外部发现但未经卖家确认的关联号放Part3/4简短分组说明条件，不进标题。内部Part0说明证据；未验证关联不进买家文案。Part7/8仅实发物品。Part1–Part8禁止牧田品牌名。""")
     if found.intersection({"dewalt", "stanley"}) or unknown:
         sections.append("""【仅 DeWALT / 得伟、Stanley / 史丹利专项】
 以中国市场型号与Type为首要检索入口，先查2helpu中国区官方目录及零件“被使用在”反向索引，再交叉俄罗斯 service.dewalt.ru、欧洲QW/EU及欧美地区目录、专业维修资料。不同地区名称若官方目录确认使用同零件号可合组；同机型不同Type（1/2/3等）/地区若编号不同必须分组。中国A9 Type3已确认而EU/QW/RU未确认时，标题及描述明确A9/Type3和确认范围，标签不得暗示全球通用；未确认≠不兼容。跨地区不同编号（如N393970/N076010）继续核查官方替代公告、零件图、电压、接线和安装结构，区分仅不同编号、官方单向替代、双向互换、未知；只有官方明确关系或可靠维修资料交叉证实才认定可互换。不能凭欧洲不同Type否定中国官方确认，不能混淆中国/俄罗斯/欧美市场。兼容表达用“подходит для / совместим с”，Part0、Part1–6和兼容表保留真实地区/代际限制，Part7/8只实发编号。""")
@@ -155,6 +155,7 @@ def listing_rules(mode, data):
     potentially_part = mode == "optimize" or kind not in ("machine", "other", "电动工具整机", "其他商品")
     if potentially_part:
         blocks.append(_prompt("compatibility_seo_v146.txt"))
+        blocks.append(_prompt("verified_alias_seo.txt"))
         brand_rules = _brand_research(data)
         if brand_rules:
             blocks.append(brand_rules)

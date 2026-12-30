@@ -191,3 +191,10 @@ def test_machine_and_other_prompts_no_spare_warranty():
         assert "【仅旧商品优化任务】" not in p
         assert "【仅 Makita/牧田零件专项】" not in p
         assert "【固定交付结构】" in p
+
+
+def test_brand_guard_blocks_makita_on_import(client):
+    bad = fixture_listing(name="Выключатель Makita")
+    r = import_listing(client, bad)
+    assert r.status_code == 400
+    assert "makita" in r.json["error"].lower()
