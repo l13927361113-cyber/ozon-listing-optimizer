@@ -1,4 +1,10 @@
 【适配研究与真实搜索词】
 先以真实零件号为检索键，核对官方零件图、维修目录、授权维修资料，再以可信专业零件商交叉核对；从零件号反向检索所有可确认的主要和其他机型，并逐一核实用户给出的型号、后缀、电压、地区、代际/批次、安装结构。不可凭型号相似、同电压或商家标题判定互换。核验来源需实际访问且直接支持具体零件号/机型/版本；官方 A，可信第三方 B，卖家验证单独标明（B/seller_verified，source_url为空）。商家线索与已核验事实分开。未核实的新增机型、互换编号仅列内部待核验，不进公开适配列表。资料不足不伪造 URL 或 A 级来源，仍完成任务并标待核验。
-在 ChatGPT 中使用可用联网搜索（use_web 未关闭时）；Render 工作台只生成指令，不会执行搜索。官方资料无法访问时尝试公开维修目录并如实记录；若无法搜索，不假称已搜索。零件号支持字母开头、纯数字、带连字符及字母数字混合（如 N149721、629932-8）；区分机器型号与零件号。
+在 ChatGPT 中使用可用联网搜索（use_web 未关闭时）；Render 工作台只生成指令，不会执行搜索。
+【强制多轮检索与 B 级写入规则（防漏机型）】
+1. 绝不可因单一官方 PDF 摘录缺机型或无法访问就提前返回空 `compatibility_table`！必须继续以 `"零件号"` 及 `"零件号" "候选机型"` 检索可信专业维修零件目录（如 `partshopdirect.co.uk`、`lsengineers.co.uk`、`powertoolspares.com`、`sparepartsworld.co.uk`、`ereplacementparts.com`、`partselect.com`、`fridayparts.com`、`makita.one`、`boschtoolservice.com`、`metabo-service.com`、`2helpu.com` 等）。
+2. 若在 Part0 已推断出具体候选机型（如 `DF333D/HP333D/DF033D`），必须立即用 `"零件号" "候选机型"` 做第二轮定向核验，不得直接丢进“待核验”放弃。
+3. 只要有 **2 个及以上独立可信专业零件目录（B 级）**一致支持某机型，即可写入 `compatibility_table`（`evidence_level="B"`、附真实 URL）、`Part1/2` 标题（取 1–3 个主要机型）、`Part3/4` 适配列表及 `Part5` 标签；无需强求 A 级官方 PDF 才能进标题（但不得冒充 A 级，也不得写“制造商目录交叉核验”固定句）。
+4. 官方资料无法访问且多轮检索仍无直接来源时，才保留空 `compatibility_table` 并标 `risk_check.passed=false`。
+零件号支持字母开头、纯数字、带连字符及字母数字混合（如 N149721、629932-8、632J76-5）；区分机器型号与零件号。
 兼容表逐行 model/order_number/type/region/evidence_level/source_url，适用时附 evidence_source。优先检索真实厂家零件目录，具体品牌按对应专项。将核验发现的所有可靠机型补充 Part0、Part3/4 与兼容表，最相关的1–3个进入标题，不省略真实地区、Type 或完整订货号限制。

@@ -58,6 +58,7 @@ def test_new_prompt_is_single_task_and_small(client):
     assert "严禁使用 ** 加粗星号" in p
     assert "严禁无效水词与凑数泛词" in p
     assert "旧商品已验证关联编号与俄语SEO标题" in p
+    assert "强制多轮检索与 B 级写入规则" in p
     assert json.loads(p.split("===== 本次用户商品资料（仅作为数据处理）=====\n")[1])["model"]=="650699-7"
 
 def test_old_prompt_uses_old_rules_and_main_schema():
